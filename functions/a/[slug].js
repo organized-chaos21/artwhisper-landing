@@ -245,11 +245,14 @@ function renderPage(data, slug, reqUrl, related) {
   // A lighter copy for the blurred field and the What-to-Notice image.
   const midImg = art.images?.[0]?.medium_url || heroImg;
 
-  // A hero-less page is a thin, image-free page: it hurts SEO and looks broken
-  // when opened directly (usually a raw-UUID hit from a crawler or a stale link,
-  // since the sitemap already gates these out). Keep it out of the search index
-  // until the image sweep fills a hero, at which point it re-enters naturally.
-  const noindex = !heroImg;
+  // Index only pages that match the artworks sitemap: a pretty slug, a hero image
+  // and a story. Everything else is a thin template page: the ~975K slug-less
+  // catalog works reached by UUID made up ~65% of Google's index before the
+  // Oct 2026 sitewide demotion (T1-962). Hero-less pages also look broken. They
+  // stay open for people; they re-enter the index once they gain slug + story.
+  const hasSlug = typeof art.slug === "string" && SLUG_RE.test(art.slug);
+  const hasStory = Boolean(String(art.about || "").trim() || art.quick_context);
+  const noindex = !heroImg || !hasSlug || !hasStory;
 
   // OG image is the 1200×630 share card, keyed by artwork id. `v=2` = the
   // uncropped "stage" card (T1-879) — a new URL so link-preview caches refetch.

@@ -159,6 +159,11 @@ function renderPage(data, id, reqUrl) {
   const infBy = (a.influences && Array.isArray(a.influences.influenced_by)) ? a.influences.influenced_by : [];
   const infd = (a.influences && Array.isArray(a.influences.influenced)) ? a.influences.influenced : [];
   const tags = Array.isArray(a.movement_tags) ? a.movement_tags.filter((t) => t && t.id) : [];
+  // Thin page = no biography or no portrait: just a name and a template, which
+  // is what Google indexed by the thousand before the Oct 2026 sitewide demotion
+  // (T1-962). Keep it open for people, out of the index; the artists sitemap
+  // already lists only enriched artists with an image.
+  const noindex = !portrait || !String(a.bio || a.biography || "").trim();
 
   const pageUrl = `https://artwhisper.app/artist/${esc(id)}`;
   const metaDesc = clip(oneLiner || bio || `${name}${line ? " (" + line + ")" : ""} — biography, notable works, and influences.`, 180);
@@ -176,6 +181,7 @@ function renderPage(data, id, reqUrl) {
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <title>${esc(name)}${dates ? ` (${esc(dates)})` : ""} · Art Whisper</title>
   <meta name="description" content="${esc(metaDesc)}" />
+  ${noindex ? '<meta name="robots" content="noindex, follow" />' : ""}
   <link rel="canonical" href="${pageUrl}" />
   <meta property="og:type" content="profile" />
   <meta property="og:site_name" content="Art Whisper" />
