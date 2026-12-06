@@ -154,7 +154,10 @@ function renderPage(data, id, reqUrl) {
   const initials = String(name).split(/\s+/).map((w) => w[0]).filter(Boolean).slice(0, 2).join("").toUpperCase();
 
   const oneLiner = a.one_liner || "";
-  const bio = clip(a.bio || a.biography || "", 480);
+  // Our own written biography first. `bio` is the raw Wikipedia extract from the
+  // merge step (IPA, "== Section ==" markup) — showing it put copied Wikipedia
+  // text on ~745 indexed artist pages (T1-963). Fallback only.
+  const bio = clip(a.biography || a.bio || "", 480);
   const works = Array.isArray(a.notable_works) ? a.notable_works : [];
   const infBy = (a.influences && Array.isArray(a.influences.influenced_by)) ? a.influences.influenced_by : [];
   const infd = (a.influences && Array.isArray(a.influences.influenced)) ? a.influences.influenced : [];
@@ -163,7 +166,8 @@ function renderPage(data, id, reqUrl) {
   // is what Google indexed by the thousand before the Oct 2026 sitewide demotion
   // (T1-962). Keep it open for people, out of the index; the artists sitemap
   // already lists only enriched artists with an image.
-  const noindex = !portrait || !String(a.bio || a.biography || "").trim();
+  // Index only with OUR biography — a Wikipedia-only bio is copied content.
+  const noindex = !portrait || !String(a.biography || "").trim();
 
   const pageUrl = `https://artwhisper.app/artist/${esc(id)}`;
   const metaDesc = clip(oneLiner || bio || `${name}${line ? " (" + line + ")" : ""} — biography, notable works, and influences.`, 180);
