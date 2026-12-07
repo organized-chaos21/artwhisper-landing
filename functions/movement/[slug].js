@@ -130,6 +130,20 @@ export async function onRequestGet(context) {
     });
   }
 
+  // Earned-page gate (T1-964): the API lists which linked works / artists have
+  // earned (indexable) pages. Mark the rest so they render without a link.
+  // An older API without the lists keeps the previous behaviour.
+  if (Array.isArray(data.public_artwork_ids)) {
+    const okWorks = new Set(data.public_artwork_ids);
+    const okArtists = new Set(data.public_artist_ids || []);
+    for (const w of [data.movement.featured_artwork, ...(data.notable_works || [])]) {
+      if (w && typeof w === "object") w._pub = okWorks.has(w.id);
+    }
+    for (const a of data.key_artists || []) {
+      if (a && typeof a === "object") a._pub = okArtists.has(a.id);
+    }
+  }
+
   // Related + prev/next movements carry their featured-artwork `image_url`
   // straight from GET /v1/movements/:slug, so the cards render thumbnails
   // without any per-movement edge fetch.
@@ -403,7 +417,7 @@ function renderPage(data, slug, reqUrl, allMovements = []) {
 // noindex, so the card renders without an href. Prefer the slug — a UUID URL 301s to it
 // when one exists; a slug-less work's UUID URL is its own canonical (200).
 function artHref(w) {
-  if (!w?.image_url || !w.id) return null;
+  if (!w?.image_url || !w.id || w._pub === false) return null; // not earned (T1-964)
   return `/a/${encodeURIComponent(w.slug || w.id)}`;
 }
 
@@ -472,7 +486,7 @@ function renderAbout(paras, { period, peak, origin, artists, before, after, t, k
   if (origin) row("Born in", esc(origin));
   const named = artists.filter((a) => a?.name).slice(0, 4);
   if (named.length)
-    row("Key artists", named.map((a) => `<a class="dl__link" href="/artist/${esc(a.slug || a.id)}">${esc(a.name)}</a>`).join(", "));
+    row("Key artists", named.map((a) => (a._pub === false ? esc(a.name) : `<a class="dl__link" href="/artist/${esc(a.slug || a.id)}">${esc(a.name)}</a>`)).join(", "));
   if (t.what_came_before) row("Came before", linkNames(t.what_came_before, known));
   else if (before?.slug) row("Came before", mvLink(before));
   if (t.what_came_after) row("Came after", linkNames(t.what_came_after, known));
@@ -605,7 +619,9 @@ function renderArtists(artists) {
       const line = [dates, a.nationality].filter(Boolean).join(" · ");
       const c = cssUrl(a.image_url);
       const initials = a.name.split(/\s+/).map((w) => w[0]).filter(Boolean).slice(0, 2).join("").toUpperCase();
-      return `<a class="acard${hidden ? " is-extra" : ""}" href="/artist/${esc(a.slug || a.id)}">
+      // Unearned artist (T1-964): same card, no link.
+      const href = a._pub === false ? "" : ` href="/artist/${esc(a.slug || a.id)}"`;
+      return `<a class="acard${hidden ? " is-extra" : ""}"${href}>
         <span class="acard__pic"${c ? ` style="background-image:url('${c}')"` : ""}>${c ? "" : esc(initials)}</span>
         <strong>${esc(a.name)}</strong>
         ${line ? `<span class="acard__line">${esc(line)}</span>` : ""}
