@@ -89,6 +89,13 @@ export async function onRequestGet(context) {
     });
   }
 
+  // Earned-page gate (T1-964): an artist with no biography of ours is a thin
+  // catalog row — gone. (Older API without the flag: previous behaviour.)
+  const meta = data.meta || {};
+  if (typeof meta.public_page === "boolean" && !String(data.artist.biography || "").trim()) {
+    return html(renderNotFound(), 410, 3600);
+  }
+
   return html(renderPage(data, canonical || id, context.request.url), 200, 3600);
 }
 
@@ -167,7 +174,13 @@ function renderPage(data, id, reqUrl) {
   // (T1-962). Keep it open for people, out of the index; the artists sitemap
   // already lists only enriched artists with an image.
   // Index only with OUR biography — a Wikipedia-only bio is copied content.
-  const noindex = !portrait || !String(a.biography || "").trim();
+  // T1-964: the API's earned flag is the rule; older API: portrait + our bio.
+  const meta = data.meta || {};
+  const gated = typeof meta.public_page === "boolean";
+  const noindex = gated ? !meta.public_page : !portrait || !String(a.biography || "").trim();
+  // Link only earned pages (T1-964): notable works and influence artists.
+  const workOk = gated ? new Set(meta.public_notable_work_ids || []) : null;
+  const artistOk = gated ? new Set(meta.public_influence_artist_ids || []) : null;
 
   const pageUrl = `https://artwhisper.app/artist/${esc(id)}`;
   const metaDesc = clip(oneLiner || bio || `${name}${line ? " (" + line + ")" : ""} — biography, notable works, and influences.`, 180);
@@ -228,8 +241,8 @@ function renderPage(data, id, reqUrl) {
     <a class="gatecta" data-store-cta href="${PLAY_LINK}" target="_blank" rel="noopener">${LOCK}<span>Read ${esc(first)}'s full story in Art Whisper</span> ${ARROW}</a>
   </section>` : ""}
 
-  ${renderWorks(works, first, PLAY_LINK)}
-  ${renderInfluences(infBy, infd)}
+  ${renderWorks(works, first, PLAY_LINK, workOk)}
+  ${renderInfluences(infBy, infd, artistOk)}
 
   <section class="band cta">
     <div class="cta__left"><img class="cta__mark" src="/logo.png" alt="" width="26" height="26" /><span>Explore ${esc(first)} and thousands of artists in Art Whisper</span></div>
@@ -264,15 +277,16 @@ function renderPage(data, id, reqUrl) {
 </html>`;
 }
 
-function renderWorks(works, first, playUrl) {
+function renderWorks(works, first, playUrl, workOk) {
   if (!works.length) return "";
   const shown = works.slice(0, 6);
   const remaining = works.length - shown.length;
   const cards = shown.map((w) => {
     const c = cssUrl(w.image_url);
     const meta = [w.year, w.museum_name].filter(Boolean).join(" · ");
-    // Image-less works have a noindex page — no link; prefer the slug over the UUID (T1-938).
-    const href = w.image_url && w.id ? `/a/${encodeURIComponent(w.slug || w.id)}` : null;
+    // Link only earned works (T1-964); older API: image-less works have no link.
+    const linkable = workOk ? workOk.has(w.id) && w.slug : w.image_url && w.id;
+    const href = linkable ? `/a/${encodeURIComponent(w.slug || w.id)}` : null;
     return `<a class="wcard"${href ? ` href="${esc(href)}"` : ""}>
       <span class="wcard__img"${c ? ` style="background-image:url('${c}')"` : ""}></span>
       <span class="wcard__t">${esc(w.title || "")}</span>
@@ -285,8 +299,14 @@ function renderWorks(works, first, playUrl) {
   return `<section class="sec works"><span class="eyebrow eyebrow--muted">NOTABLE WORKS</span><div class="wgrid">${cards}</div>${gate}</section>`;
 }
 
-function renderInfluences(by, infd) {
-  const chip = (p) => `<a class="ichip" href="/artist/${esc(p.slug || p.artist_id)}"><strong>${esc(p.name || "")}</strong>${p.movement ? `<span>${esc(p.movement)}</span>` : ""} ${CHEV_R}</a>`;
+function renderInfluences(by, infd, artistOk) {
+  // Link only earned artist pages (T1-964); others render as a plain chip.
+  const chip = (p) => {
+    const inner = `<strong>${esc(p.name || "")}</strong>${p.movement ? `<span>${esc(p.movement)}</span>` : ""}`;
+    return !artistOk || artistOk.has(p.artist_id)
+      ? `<a class="ichip" href="/artist/${esc(p.slug || p.artist_id)}">${inner} ${CHEV_R}</a>`
+      : `<span class="ichip">${inner}</span>`;
+  };
   const cols = [];
   if (by.length) cols.push(`<div class="icol"><span class="icol__h">Influenced by</span><div class="ichips">${by.slice(0, 4).filter((p) => p.artist_id).map(chip).join("")}</div></div>`);
   if (infd.length) cols.push(`<div class="icol"><span class="icol__h">Influenced</span><div class="ichips">${infd.slice(0, 4).filter((p) => p.artist_id).map(chip).join("")}</div></div>`);

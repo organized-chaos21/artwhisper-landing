@@ -160,6 +160,33 @@ export async function onRequestGet(context) {
     });
   }
 
+  // Earned-page gate (T1-964). The API flags whether this page is "earned"
+  // (grounded story, public to search engines). A row with no story at all is a
+  // thin catalog page: send people to the artist's earned page, else 410 gone.
+  // A storied but unearned page (e.g. a shared scan) still renders, noindex.
+  // An older API without the flag keeps the previous behaviour.
+  const meta = data.meta || {};
+  if (typeof meta.public_page === "boolean") {
+    const art = data.artwork;
+    const hasStory = Boolean(String(art.about || "").trim() || art.quick_context);
+    if (!hasStory) {
+      const artistSlug =
+        data.artist && typeof data.artist.slug === "string" && SLUG_RE.test(data.artist.slug)
+          ? data.artist.slug
+          : null;
+      if (meta.artist_public_page === true && artistSlug) {
+        return new Response(null, {
+          status: 301,
+          headers: {
+            location: `https://artwhisper.app/artist/${encodeURIComponent(artistSlug)}`,
+            "cache-control": "public, max-age=300, s-maxage=86400",
+          },
+        });
+      }
+      return html(renderNotFound(), 410, 3600);
+    }
+  }
+
   // Success — cache at the edge for an hour; the underlying artwork is stable.
   const related = await relatedP;
   // Without the related rows, cache briefly so the full page returns soon.
@@ -231,8 +258,13 @@ function renderPage(data, slug, reqUrl, related) {
   const artistName = artist?.name || null;
   // Public artist page slug, when the artist has one — lets the hero byline and
   // the artist card link into the /artist/{slug} SEO hub (internal linking).
+  // Link the artist only when its page is earned (T1-964); older API: any slug.
+  const meta = data.meta || {};
+  const artistLinkable = typeof meta.artist_public_page === "boolean" ? meta.artist_public_page : true;
   const artistSlug =
-    artist && typeof artist.slug === "string" && SLUG_RE.test(artist.slug) ? artist.slug : null;
+    artistLinkable && artist && typeof artist.slug === "string" && SLUG_RE.test(artist.slug)
+      ? artist.slug
+      : null;
   const year = art.year || null;
 
   // Hero image: prefer a self-hosted/proxied full image; fall back to the
@@ -250,9 +282,13 @@ function renderPage(data, slug, reqUrl, related) {
   // catalog works reached by UUID made up ~65% of Google's index before the
   // Oct 2026 sitewide demotion (T1-962). Hero-less pages also look broken. They
   // stay open for people; they re-enter the index once they gain slug + story.
+  // T1-964: the API's earned flag is the rule; older API: slug + story.
   const hasSlug = typeof art.slug === "string" && SLUG_RE.test(art.slug);
   const hasStory = Boolean(String(art.about || "").trim() || art.quick_context);
-  const noindex = !heroImg || !hasSlug || !hasStory;
+  const noindex =
+    typeof meta.public_page === "boolean"
+      ? !meta.public_page || !heroImg
+      : !heroImg || !hasSlug || !hasStory;
 
   // OG image is the 1200×630 share card, keyed by artwork id. `v=2` = the
   // uncropped "stage" card (T1-879) — a new URL so link-preview caches refetch.
@@ -286,7 +322,7 @@ function renderPage(data, slug, reqUrl, related) {
   const movements = renderMovements(art.movement_tags, related?.movement_thumbs || {});
   const notice = renderNotice(art.what_to_notice, art.what_to_notice_meta, midImg, heroImg, title, PLAY_LINK);
   const audio = art.narration_available === false ? "" : renderAudio(title, PLAY_LINK);
-  const artistSection = renderArtist(artist, PLAY_LINK);
+  const artistSection = renderArtist(artist, PLAY_LINK, artistSlug);
   const further = renderWorksRail({
     key: "further",
     eyebrow: "MORE FROM THIS ARTIST",
@@ -765,7 +801,7 @@ function renderAudio(title, playUrl) {
   </section>`;
 }
 
-function renderArtist(artist, playUrl) {
+function renderArtist(artist, playUrl, artistSlug) {
   if (!artist || !artist.name) return "";
   const name = artist.name;
   const dates = [artist.birth_year, artist.death_year].filter(Boolean).join("–");
@@ -783,7 +819,7 @@ function renderArtist(artist, playUrl) {
     ? `<span class="artist__portrait" style="background-image:url('${portraitCss}')"></span>`
     : `<span class="artist__portrait artist__portrait--initials">${esc(initials)}</span>`;
   // The public artist page when it exists (artwork→artist internal link), else the app.
-  const slug = typeof artist.slug === "string" && SLUG_RE.test(artist.slug) ? artist.slug : null;
+  const slug = artistSlug; // earned artist only (T1-964)
   const href = slug ? `/artist/${slug}` : playUrl;
   const ext = slug ? "" : ` target="_blank" rel="noopener" data-store-cta`;
   return `<section class="sec artist">
